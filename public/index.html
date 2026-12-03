@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Mapfiller：根据照片 EXIF 位置信息增量填充世界地图，完全离线运行。">
+  <title>Mapfiller · 照片足迹世界地图</title>
+  <link rel="stylesheet" href="/vendor/leaflet/leaflet.css">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <div class="app">
+    <aside class="sidebar" id="sidebar">
+      <header class="brand">
+        <div class="brand-mark">MF</div>
+        <div class="brand-text">
+          <h1>Mapfiller</h1>
+          <p>用照片 EXIF 点亮世界</p>
+        </div>
+        <button class="icon-btn" id="sidebar-close" type="button" title="收起面板">×</button>
+      </header>
+
+      <div class="stats" id="stats">
+        <div class="stat"><b id="stat-cities">0</b><span>点亮城市</span></div>
+        <div class="stat"><b id="stat-countries">0</b><span>点亮国家</span></div>
+        <div class="stat"><b id="stat-zoom">2</b><span>当前缩放</span></div>
+      </div>
+
+      <div class="sidebar-scroll">
+        <section class="panel" id="panel-scan">
+          <div class="panel-head">
+            <h2>照片目录与扫描</h2>
+            <span class="hint">每行一个绝对路径</span>
+          </div>
+          <textarea id="directories" rows="4" spellcheck="false"
+            placeholder="D:\Photos\2024&#10;/home/me/Pictures/Trips"></textarea>
+          <div class="row">
+            <button class="btn ghost" id="btn-save-dirs" type="button">保存目录</button>
+            <button class="btn primary" id="btn-scan" type="button">开始扫描</button>
+            <button class="btn ghost" id="btn-cancel-scan" type="button" disabled>取消扫描</button>
+          </div>
+          <div class="scan-progress hidden" id="scan-progress">
+            <div class="progress-bar" id="scan-bar-wrap"><i id="scan-bar"></i></div>
+            <div class="progress-text" id="scan-text">准备中…</div>
+            <div class="progress-file" id="scan-file"></div>
+          </div>
+        </section>
+
+        <section class="panel" id="panel-settings">
+          <div class="panel-head">
+            <h2>地图与语言</h2>
+          </div>
+          <div class="field">
+            <label for="threshold-zoom">填充分界缩放级别</label>
+            <div class="inline">
+              <input type="number" id="threshold-zoom" min="1" max="10" step="1" value="5">
+              <span class="muted">低于该级别按国家填充，达到后按城市圆点填充</span>
+            </div>
+          </div>
+          <div class="field">
+            <label for="name-mode">城市名称语言</label>
+            <select id="name-mode">
+              <option value="cn-zh-other-en">国内中文，国外英文（默认）</option>
+              <option value="all-zh">全部中文</option>
+              <option value="all-en">全部英文</option>
+            </select>
+          </div>
+        </section>
+
+        <section class="panel" id="panel-manage">
+          <div class="panel-head">
+            <h2>手动管理</h2>
+          </div>
+          <label class="switch">
+            <input type="checkbox" id="manual-add">
+            <span class="switch-track"></span>
+            <span class="switch-text">手动添加城市<em>开启后点击地图任意位置</em></span>
+          </label>
+          <div class="field">
+            <label>清空足迹</label>
+            <div class="row">
+              <button class="btn danger" id="btn-clear-all" type="button">清空整张地图</button>
+              <button class="btn danger ghost" id="btn-clear-country" type="button">清空某个国家</button>
+            </div>
+            <select id="clear-country" class="spaced"></select>
+          </div>
+          <div class="field">
+            <label>排除国家</label>
+            <div class="row">
+              <select id="exclude-country"></select>
+              <button class="btn ghost" id="btn-add-exclude" type="button">加入排除</button>
+            </div>
+            <ul class="chip-list" id="excluded-list"></ul>
+          </div>
+        </section>
+
+        <section class="panel" id="panel-cities">
+          <div class="panel-head">
+            <h2>城市列表</h2>
+            <span class="hint" id="city-count"></span>
+          </div>
+          <input type="search" id="city-filter" placeholder="搜索城市或国家…" autocomplete="off">
+          <ul class="city-list" id="city-list"></ul>
+        </section>
+
+        <section class="panel" id="panel-logs">
+          <div class="panel-head">
+            <h2>扫描日志</h2>
+            <button class="btn tiny ghost" id="btn-refresh-logs" type="button">刷新</button>
+          </div>
+          <ul class="log-list" id="log-list"></ul>
+        </section>
+      </div>
+
+      <footer class="sidebar-footer">
+        完全离线运行 · 足迹保存在 <code>data/visited.json</code>
+      </footer>
+    </aside>
+
+    <main class="map-shell" id="map-shell">
+      <button class="sidebar-open" id="sidebar-open" type="button">☰ 面板</button>
+      <div id="map" aria-label="世界足迹地图"></div>
+      <div class="map-hud map-hud-left">
+        <div class="hud-pill accent" id="layer-info">国家填充模式</div>
+      </div>
+      <div class="map-hud map-hud-right">
+        <div class="hud-pill" id="zoom-info">缩放 2</div>
+      </div>
+      <div class="map-hint" id="manual-hint">点击地图任意位置以添加城市</div>
+      <div class="loading" id="map-loading"><span></span>正在加载世界地图…</div>
+      <div class="toast-stack" id="toasts"></div>
+    </main>
+  </div>
+
+  <div class="modal hidden" id="modal-root" aria-hidden="true">
+    <div class="modal-backdrop" data-modal-close></div>
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+      <header class="modal-head">
+        <h2 id="modal-title"></h2>
+        <button class="icon-btn" type="button" data-modal-close aria-label="关闭">×</button>
+      </header>
+      <div class="modal-body" id="modal-body"></div>
+      <footer class="modal-actions" id="modal-actions"></footer>
+    </div>
+  </div>
+
+  <script src="/vendor/leaflet/leaflet.js"></script>
+  <script src="/app.js"></script>
+</body>
+</html>
