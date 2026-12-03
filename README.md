@@ -4,7 +4,9 @@
 
 [English documentation](README_en.md)
 
-![Mapfiller 主界面](docs/images/screenshot-map.png)
+[**快速开始**](#快速开始) · [功能](#功能) · [使用说明](#使用说明) · [API](#api)
+
+![Mapfiller 主界面](docs/images/screenshot-map.jpg)
 
 ## 功能
 
@@ -22,11 +24,11 @@
 
 ### 城市填充模式
 
-![城市模式](docs/images/screenshot-city.png)
+![城市模式](docs/images/screenshot-city.jpg)
 
 ### 扫描日志详情
 
-![扫描日志](docs/images/screenshot-log.png)
+![扫描日志](docs/images/screenshot-log.jpg)
 
 ## 环境要求
 

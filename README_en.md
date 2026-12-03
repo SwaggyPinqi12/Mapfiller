@@ -4,7 +4,9 @@ Fill a world map with the places where your photos were taken, using the GPS dat
 
 [中文说明](README.md)
 
-![Mapfiller main UI](docs/images/screenshot-map.png)
+[**Quick start**](#quick-start) · [Features](#features) · [Usage](#usage) · [API](#api)
+
+![Mapfiller main UI](docs/images/screenshot-map.jpg)
 
 ## Features
 
@@ -22,11 +24,11 @@ Fill a world map with the places where your photos were taken, using the GPS dat
 
 ### City-level view
 
-![City mode](docs/images/screenshot-city.png)
+![City mode](docs/images/screenshot-city.jpg)
 
 ### Scan log details
 
-![Scan log](docs/images/screenshot-log.png)
+![Scan log](docs/images/screenshot-log.jpg)
 
 ## Requirements
 

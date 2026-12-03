@@ -870,13 +870,10 @@ select {
   pointer-events: none;
 }
 
-.map-hud-left {
-  left: 14px;
-}
-
 .map-hud-right {
   right: 14px;
-  justify-content: flex-end;
+  flex-direction: column;
+  align-items: flex-end;
 }
 
 .hud-pill {
@@ -1470,13 +1467,6 @@ select {
   .map-hud-right {
     top: 14px;
     right: 14px;
-  }
-
-  .map-hud-left {
-    top: 56px;
-    left: auto;
-    right: 14px;
-    justify-content: flex-end;
   }
 }
 
