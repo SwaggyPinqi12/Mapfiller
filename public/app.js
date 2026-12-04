@@ -6,11 +6,21 @@
     cities: [],
     excluded: [],
     excludedCountries: [],
-    config: { directories: [], thresholdZoom: 5, cityNameMode: 'cn-zh-other-en' },
+    config: {
+      directories: [],
+      thresholdZoom: 5,
+      chinaCityZoom: 6,
+      cityNameMode: 'cn-zh-other-en',
+    },
     stats: { cityCount: 0, enabledCityCount: 0, countryCount: 0, enabledCountryCount: 0 },
     countrySummary: [],
     activeScan: null,
   };
+
+  const WORLD_MAX_BOUNDS = [
+    [-85.5, -190],
+    [85.5, 190],
+  ];
 
   let appState = { ...DEFAULT_STATE };
   let world = null;
@@ -27,7 +37,22 @@
   let logCache = [];
   let cityFilter = '';
   let collapsedCountries = new Set();
+  let collapsedProvinces = new Set();
   let modalClose = null;
+
+  let mapMode = 'world';
+  let worldView = null;
+  let chinaGeoData = null;
+  let chinaLoadPromise = null;
+  let chinaProvinceLayer = null;
+  let chinaCityLayer = null;
+  let chinaProvinceBorderLayer = null;
+  let chinaProvinceLabelsLayer = null;
+  let chinaCityLabelsLayer = null;
+  let chinaProvinceCounts = new Map();
+  let chinaCityCounts = new Map();
+  let lastChinaCityMode = null;
+  let switchingMode = false;
 
   const $ = (id) => document.getElementById(id);
 
@@ -88,6 +113,10 @@
 
   function isCityMode() {
     return Boolean(map) && map.getZoom() >= Number(appState.config.thresholdZoom || 5);
+  }
+
+  function isChinaCityMode() {
+    return Boolean(map) && map.getZoom() >= Number(appState.config.chinaCityZoom || 6);
   }
 
   /* ------------------------------------------------------------------ */
@@ -166,10 +195,7 @@
       zoomDelta: 0.5,
       wheelPxPerZoomLevel: 90,
       worldCopyJump: false,
-      maxBounds: [
-        [-85.5, -190],
-        [85.5, 190],
-      ],
+      maxBounds: WORLD_MAX_BOUNDS,
       maxBoundsViscosity: 0.9,
       attributionControl: true,
       preferCanvas: true,
@@ -183,6 +209,10 @@
     map.createPane('countryLabels');
     map.getPane('countryLabels').style.zIndex = 640;
     map.getPane('countryLabels').style.pointerEvents = 'none';
+
+    map.createPane('chinaBorders');
+    map.getPane('chinaBorders').style.zIndex = 430;
+    map.getPane('chinaBorders').style.pointerEvents = 'none';
 
     map.on('zoomend', () => {
       applyZoomMode();
@@ -370,8 +400,303 @@
       </div>`;
   }
 
+  function removeWorldLayers() {
+    if (!map) return;
+    for (const layer of [countriesLayer, countryLabelsLayer, citiesLayer]) {
+      if (layer && map.hasLayer(layer)) map.removeLayer(layer);
+    }
+    countriesLayer = null;
+    countryLabelsLayer = null;
+    citiesLayer = null;
+  }
+
+  function removeChinaLayers() {
+    if (!map) return;
+    for (const layer of [
+      chinaProvinceLayer,
+      chinaCityLayer,
+      chinaProvinceBorderLayer,
+      chinaProvinceLabelsLayer,
+      chinaCityLabelsLayer,
+    ]) {
+      if (layer && map.hasLayer(layer)) map.removeLayer(layer);
+    }
+    chinaProvinceLayer = null;
+    chinaCityLayer = null;
+    chinaProvinceBorderLayer = null;
+    chinaProvinceLabelsLayer = null;
+    chinaCityLabelsLayer = null;
+    lastChinaCityMode = null;
+  }
+
+  function computeChinaCounts() {
+    chinaProvinceCounts = new Map();
+    chinaCityCounts = new Map();
+    for (const city of appState.cities) {
+      if (!city.enabled || !city.cnProvinceCode) continue;
+      chinaProvinceCounts.set(
+        city.cnProvinceCode,
+        (chinaProvinceCounts.get(city.cnProvinceCode) || 0) + 1
+      );
+      if (city.cnCityKey) {
+        chinaCityCounts.set(city.cnCityKey, (chinaCityCounts.get(city.cnCityKey) || 0) + 1);
+      }
+    }
+  }
+
+  function chinaProvinceStyle(feature) {
+    const props = feature.properties || {};
+    const count = chinaProvinceCounts.get(props.code) || 0;
+    const cityMode = isChinaCityMode();
+    const filled = count > 0;
+    if (!filled) {
+      return {
+        color: 'rgba(100, 116, 139, 0.55)',
+        weight: 0.6,
+        opacity: 1,
+        fillColor: '#2a3b52',
+        fillOpacity: 0.95,
+        bubblingMouseEvents: true,
+      };
+    }
+    return {
+      color: cityMode ? 'rgba(255, 228, 230, 0.4)' : 'rgba(255, 228, 230, 0.85)',
+      weight: cityMode ? 0.4 : 0.9,
+      opacity: 1,
+      fillColor: cityMode ? '#b48790' : '#e11d48',
+      fillOpacity: cityMode ? 0.45 : 0.82,
+      bubblingMouseEvents: true,
+    };
+  }
+
+  function chinaProvinceBorderStyle() {
+    const cityMode = isChinaCityMode();
+    return {
+      color: cityMode ? 'rgba(255, 214, 222, 0.75)' : 'rgba(226, 232, 240, 0.5)',
+      weight: cityMode ? 1.7 : 1,
+      opacity: 0.95,
+      fill: false,
+      interactive: false,
+    };
+  }
+
+  function chinaCityStyle(feature) {
+    const count = chinaCityCounts.get(feature.properties.key) || 0;
+    return {
+      color: count > 0 ? 'rgba(255, 228, 230, 0.6)' : 'rgba(148, 163, 184, 0.3)',
+      weight: count > 0 ? 0.55 : 0.3,
+      opacity: 1,
+      fillColor: '#e11d48',
+      fillOpacity: count > 0 ? 0.82 : 0,
+      bubblingMouseEvents: true,
+    };
+  }
+
+  function chinaProvincePopup(feature) {
+    const props = feature.properties;
+    const count = chinaProvinceCounts.get(props.code) || 0;
+    const names = appState.cities
+      .filter((city) => city.enabled && city.cnProvinceCode === props.code)
+      .map(cityLabel)
+      .slice(0, 8);
+    return `
+      <div class="popup">
+        <h3>${esc(props.name)}</h3>
+        <div class="popup-sub">中国 · 省级</div>
+        <div class="kv"><span>已点亮足迹</span><span>${count}</span></div>
+        ${names.length ? `<div class="popup-sub" style="margin-top:6px">${esc(names.join('、'))}${count > names.length ? '…' : ''}</div>` : ''}
+      </div>`;
+  }
+
+  function chinaCityPopup(feature) {
+    const props = feature.properties;
+    const count = chinaCityCounts.get(props.key) || 0;
+    const names = appState.cities
+      .filter((city) => city.enabled && city.cnCityKey === props.key)
+      .map(cityLabel)
+      .slice(0, 8);
+    return `
+      <div class="popup">
+        <h3>${esc(props.shortName || props.name)}</h3>
+        <div class="popup-sub">${esc(props.province)} · 市级</div>
+        <div class="kv"><span>已点亮足迹</span><span>${count}</span></div>
+        ${names.length ? `<div class="popup-sub" style="margin-top:6px">${esc(names.join('、'))}${count > names.length ? '…' : ''}</div>` : ''}
+      </div>`;
+  }
+
+  function renderChinaProvinceLabels(cityMode) {
+    if (!map || !chinaGeoData) return;
+    if (chinaProvinceLabelsLayer) map.removeLayer(chinaProvinceLabelsLayer);
+    chinaProvinceLabelsLayer = L.layerGroup();
+    for (const feature of chinaGeoData.provinces.features) {
+      const props = feature.properties;
+      if (!props.label) continue;
+      const count = chinaProvinceCounts.get(props.code) || 0;
+      if (cityMode && !count) continue;
+      const marker = L.marker([props.centerLat, props.centerLng], {
+        pane: 'countryLabels',
+        interactive: false,
+        keyboard: false,
+        icon: L.divIcon({
+          className: 'country-label',
+          html: `<span>${esc(props.name)}${count ? `<b>${count}</b>` : ''}</span>`,
+          iconSize: [0, 0],
+          iconAnchor: [0, 0],
+        }),
+      });
+      marker.addTo(chinaProvinceLabelsLayer);
+    }
+    chinaProvinceLabelsLayer.addTo(map);
+  }
+
+  function renderChinaCityLabels(cityMode) {
+    if (!map || !chinaGeoData) return;
+    if (chinaCityLabelsLayer) map.removeLayer(chinaCityLabelsLayer);
+    chinaCityLabelsLayer = null;
+    if (!cityMode) return;
+    chinaCityLabelsLayer = L.layerGroup();
+    for (const feature of chinaGeoData.cities.features) {
+      const props = feature.properties;
+      const count = chinaCityCounts.get(props.key) || 0;
+      if (!count) continue;
+      const marker = L.marker([props.centerLat, props.centerLng], {
+        pane: 'countryLabels',
+        interactive: false,
+        keyboard: false,
+        icon: L.divIcon({
+          className: 'china-city-label',
+          html: `<span>${esc(props.shortName || props.name)}<b>${count}</b></span>`,
+          iconSize: [0, 0],
+          iconAnchor: [0, 0],
+        }),
+      });
+      marker.addTo(chinaCityLabelsLayer);
+    }
+    chinaCityLabelsLayer.addTo(map);
+  }
+
+  function renderChinaMap() {
+    if (!map || !chinaGeoData) return;
+    removeWorldLayers();
+    computeChinaCounts();
+
+    if (chinaProvinceLayer && map.hasLayer(chinaProvinceLayer)) map.removeLayer(chinaProvinceLayer);
+    if (chinaCityLayer && map.hasLayer(chinaCityLayer)) map.removeLayer(chinaCityLayer);
+
+    chinaProvinceLayer = L.geoJSON(chinaGeoData.provinces, {
+      style: chinaProvinceStyle,
+      onEachFeature: (feature, layer) => {
+        layer.on('click', (event) => {
+          if (manualMode) return;
+          L.DomEvent.stopPropagation(event);
+          L.popup({ className: 'map-popup' })
+            .setLatLng(event.latlng)
+            .setContent(chinaProvincePopup(feature))
+            .openOn(map);
+        });
+        layer.on('mouseover', () => {
+          if (manualMode) return;
+          const count = chinaProvinceCounts.get(feature.properties.code) || 0;
+          layer.setStyle({
+            weight: 1.3,
+            fillOpacity: count > 0 ? (isChinaCityMode() ? 0.65 : 0.94) : 0.78,
+          });
+        });
+        layer.on('mouseout', () => {
+          if (chinaProvinceLayer) chinaProvinceLayer.resetStyle(layer);
+        });
+      },
+    });
+    chinaProvinceLayer.addTo(map);
+
+    chinaCityLayer = L.geoJSON(chinaGeoData.cities, {
+      style: chinaCityStyle,
+      onEachFeature: (feature, layer) => {
+        layer.on('click', (event) => {
+          if (manualMode) return;
+          L.DomEvent.stopPropagation(event);
+          L.popup({ className: 'map-popup' })
+            .setLatLng(event.latlng)
+            .setContent(chinaCityPopup(feature))
+            .openOn(map);
+        });
+        layer.on('mouseover', () => {
+          if (manualMode) return;
+          const count = chinaCityCounts.get(feature.properties.key) || 0;
+          layer.setStyle({ weight: 1.2, fillOpacity: count > 0 ? 0.92 : 0.12 });
+        });
+        layer.on('mouseout', () => {
+          if (chinaCityLayer) chinaCityLayer.resetStyle(layer);
+        });
+      },
+    });
+
+    // Draw province borders in a separate pane above the city polygons so
+    // province outlines stay clearly thicker than city outlines.
+    chinaProvinceBorderLayer = L.geoJSON(chinaGeoData.provinces, {
+      style: chinaProvinceBorderStyle,
+      pane: 'chinaBorders',
+      interactive: false,
+    });
+    chinaProvinceBorderLayer.addTo(map);
+
+    const cityMode = isChinaCityMode();
+    renderChinaProvinceLabels(cityMode);
+    renderChinaCityLabels(cityMode);
+    lastChinaCityMode = cityMode;
+    applyZoomMode();
+    updateHud();
+  }
+
+  function renderWorldMap() {
+    if (!world || !map) return;
+    removeChinaLayers();
+    countryCounts = new Map();
+    for (const city of appState.cities) {
+      if (!city.enabled) continue;
+      countryCounts.set(city.countryCode, (countryCounts.get(city.countryCode) || 0) + 1);
+    }
+    renderCountries();
+    renderCountryLabels();
+    renderCities();
+    applyZoomMode();
+    updateHud();
+  }
+
   function applyZoomMode() {
     if (!map) return;
+
+    if (mapMode === 'china') {
+      if (!chinaGeoData) return;
+      const cityMode = isChinaCityMode();
+      const threshold = Number(appState.config.chinaCityZoom || 6);
+
+      if (chinaProvinceLayer) chinaProvinceLayer.setStyle(chinaProvinceStyle);
+      if (chinaProvinceBorderLayer) chinaProvinceBorderLayer.setStyle(chinaProvinceBorderStyle);
+      if (chinaCityLayer) {
+        if (cityMode) {
+          if (!map.hasLayer(chinaCityLayer)) chinaCityLayer.addTo(map);
+        } else if (map.hasLayer(chinaCityLayer)) {
+          map.removeLayer(chinaCityLayer);
+        }
+      }
+      if (lastChinaCityMode !== cityMode) {
+        lastChinaCityMode = cityMode;
+        renderChinaProvinceLabels(cityMode);
+        renderChinaCityLabels(cityMode);
+      }
+
+      document.body.classList.toggle('china-city-mode', cityMode);
+      const layerInfo = $('layer-info');
+      if (layerInfo) {
+        if (!appState.cities.length) layerInfo.textContent = '暂无足迹，先扫描照片';
+        else layerInfo.textContent = cityMode
+          ? `中国市级填充 · 分界缩放 ${threshold}`
+          : `中国省级填充 · 分界缩放 ${threshold}`;
+      }
+      return;
+    }
+
     const cityMode = isCityMode();
     const threshold = Number(appState.config.thresholdZoom || 5);
 
@@ -402,8 +727,13 @@
   function updateHud() {
     if (!map) return;
     const zoom = map.getZoom();
+    const china = mapMode === 'china';
     const zoomInfo = $('zoom-info');
-    if (zoomInfo) zoomInfo.textContent = `缩放 ${zoom} · ${isCityMode() ? '城市级' : '国家级'}`;
+    if (zoomInfo) {
+      zoomInfo.textContent = china
+        ? `缩放 ${zoom} · 中国${isChinaCityMode() ? '市级' : '省级'}`
+        : `缩放 ${zoom} · ${isCityMode() ? '城市级' : '国家级'}`;
+    }
     const statZoom = $('stat-zoom');
     if (statZoom) statZoom.textContent = String(zoom);
     const hint = $('manual-hint');
@@ -412,17 +742,12 @@
   }
 
   function renderMap() {
-    if (!world || !map) return;
-    countryCounts = new Map();
-    for (const city of appState.cities) {
-      if (!city.enabled) continue;
-      countryCounts.set(city.countryCode, (countryCounts.get(city.countryCode) || 0) + 1);
+    if (!map) return;
+    if (mapMode === 'china') {
+      if (chinaGeoData) renderChinaMap();
+      return;
     }
-    renderCountries();
-    renderCountryLabels();
-    renderCities();
-    applyZoomMode();
-    updateHud();
+    renderWorldMap();
   }
 
   async function onMapClick(event) {
@@ -481,6 +806,10 @@
     const threshold = $('threshold-zoom');
     if (threshold && document.activeElement !== threshold) {
       threshold.value = String(appState.config.thresholdZoom || 5);
+    }
+    const chinaCityZoom = $('china-city-zoom');
+    if (chinaCityZoom && document.activeElement !== chinaCityZoom) {
+      chinaCityZoom.value = String(appState.config.chinaCityZoom || 6);
     }
     const mode = $('name-mode');
     if (mode && document.activeElement !== mode) mode.value = currentMode();
@@ -546,62 +875,107 @@
   function renderCityList() {
     const list = $('city-list');
     if (!list) return;
+    const chinaMode = mapMode === 'china';
+    const domesticCodes = new Set(['CN', 'HK', 'MO', 'TW']);
+    const baseCities = chinaMode
+      ? appState.cities.filter((city) => domesticCodes.has(city.countryCode))
+      : appState.cities;
     const term = cityFilter.trim().toLowerCase();
-    const cities = appState.cities
+
+    const cities = baseCities
       .filter((city) => {
         if (!term) return true;
         return (
           String(city.name || '').toLowerCase().includes(term) ||
           String(city.nameZh || '').toLowerCase().includes(term) ||
           String(city.countryName || '').toLowerCase().includes(term) ||
-          String(city.countryCode || '').toLowerCase().includes(term)
+          String(city.countryCode || '').toLowerCase().includes(term) ||
+          String(city.cnProvince || '').toLowerCase().includes(term) ||
+          String(city.cnCity || '').toLowerCase().includes(term)
         );
       })
       .sort((a, b) => {
-        if (a.countryCode !== b.countryCode) return a.countryCode.localeCompare(b.countryCode);
+        if (chinaMode) {
+          const provinceCompare = String(a.cnProvince || '').localeCompare(
+            String(b.cnProvince || ''),
+            'zh-Hans-CN'
+          );
+          if (provinceCompare) return provinceCompare;
+        } else if (a.countryCode !== b.countryCode) {
+          return a.countryCode.localeCompare(b.countryCode);
+        }
         return cityLabel(a).localeCompare(cityLabel(b), 'zh-Hans-CN');
       });
 
-    const enabled = appState.cities.filter((city) => city.enabled).length;
+    const enabled = baseCities.filter((city) => city.enabled).length;
     const countEl = $('city-count');
     if (countEl) {
-      countEl.textContent = appState.cities.length
-        ? `${appState.cities.length} 个 · ${enabled} 已显示`
-        : '暂无城市';
+      if (!baseCities.length) {
+        countEl.textContent = chinaMode ? '暂无中国城市' : '暂无城市';
+      } else if (chinaMode) {
+        countEl.textContent = `${baseCities.length} 个中国城市 · ${enabled} 已显示`;
+      } else {
+        countEl.textContent = `${baseCities.length} 个 · ${enabled} 已显示`;
+      }
     }
 
     if (!cities.length) {
       list.innerHTML = `<li class="empty-state">${
-        appState.cities.length ? '没有匹配的城市' : '还没有足迹，扫描照片或手动添加城市'
+        baseCities.length
+          ? '没有匹配的城市'
+          : chinaMode
+            ? '还没有中国城市的足迹'
+            : '还没有足迹，扫描照片或手动添加城市'
       }</li>`;
       return;
     }
 
     const groups = new Map();
     for (const city of cities) {
-      const key = city.countryCode || '??';
-      if (!groups.has(key)) groups.set(key, []);
-      groups.get(key).push(city);
+      const key = chinaMode
+        ? city.cnProvinceCode || city.cnProvince || '??'
+        : city.countryCode || '??';
+      if (!groups.has(key)) {
+        groups.set(key, {
+          label: chinaMode ? city.cnProvince || '未知省份' : countryName(key),
+          cities: [],
+        });
+      }
+      groups.get(key).cities.push(city);
     }
+
+    const orderedGroups = [...groups.entries()].sort((a, b) => {
+      if (chinaMode) return a[1].label.localeCompare(b[1].label, 'zh-Hans-CN');
+      return a[0].localeCompare(b[0]);
+    });
 
     const html = [];
     const filtering = Boolean(term);
-    for (const [code, group] of groups) {
+    for (const [key, group] of orderedGroups) {
       // While searching, always show matching rows; collapse state only
       // applies to the normal (unfiltered) list.
-      const collapsed = !filtering && collapsedCountries.has(code);
+      const collapsedSet = chinaMode ? collapsedProvinces : collapsedCountries;
+      const collapsed = !filtering && collapsedSet.has(key);
       html.push(`
         <li class="city-group${collapsed ? ' collapsed' : ''}">
-          <button type="button" class="city-group-title" data-group="${esc(code)}"
+          <button type="button" class="city-group-title" data-group="${esc(key)}"
             aria-expanded="${!collapsed}" title="点击展开/收起">
             <span class="chevron">▾</span>
-            <span class="group-name">${esc(countryName(code))}</span>
-            <span class="group-meta">${group.length} 城</span>
+            <span class="group-name">${esc(group.label)}</span>
+            <span class="group-meta">${group.cities.length} 城</span>
           </button>
           <ul class="city-group-list">`);
-      for (const city of group) {
+      for (const city of group.cities) {
         const label = cityLabel(city);
-        const english = city.name && city.name !== label ? city.name : city.nameZh && city.nameZh !== label ? city.nameZh : '';
+        const english =
+          city.name && city.name !== label
+            ? city.name
+            : city.nameZh && city.nameZh !== label
+              ? city.nameZh
+              : '';
+        const meta = chinaMode
+          ? city.cnCityShort || city.cnCity || ''
+          : city.countryName || key;
         html.push(`
             <li class="city-row${city.enabled ? '' : ' off'}">
               <label>
@@ -609,7 +983,9 @@
                 <span class="city-name">${esc(label)}</span>
                 ${english ? `<span class="city-en">${esc(english)}</span>` : ''}
               </label>
-              <span class="city-country">${esc(city.countryName || code)}</span>
+              ${meta ? `<span class="city-country">${esc(meta)}</span>` : ''}
+              <button class="city-delete" type="button" data-action="delete-city"
+                data-key="${esc(city.key)}" title="从足迹中删除 ${esc(label)}">×</button>
             </li>`);
       }
       html.push('</ul></li>');
@@ -959,6 +1335,26 @@
     }
   }
 
+  async function deleteCity(key) {
+    const city = appState.cities.find((item) => item.key === key);
+    const label = city ? cityLabel(city) : '该城市';
+    const ok = await confirmDialog({
+      title: '删除城市',
+      message: `确定从足迹中删除 <strong>${esc(label)}</strong> 吗？该城市会从所有来源中移除，之后重新扫描照片可再次加入。`,
+      confirmLabel: '删除',
+      kind: 'danger',
+    });
+    if (!ok) return;
+    try {
+      const data = await postJSON('/api/cities/delete', { key });
+      applyStatePayload(data.state);
+      map.closePopup();
+      toast(`已删除 ${label}`, 'success');
+    } catch (error) {
+      toast(error.message, 'error');
+    }
+  }
+
   async function operateLogCities(name, action) {
     const isDelete = action === 'delete';
     const isRestore = action === 'restore';
@@ -1068,6 +1464,18 @@
       applyStatePayload(data.state);
       applyZoomMode();
       toast(`分界缩放级别：${threshold}`, 'success');
+    } catch (error) {
+      toast(error.message, 'error');
+    }
+  }
+
+  async function saveChinaCityZoom(value) {
+    const zoom = Math.min(10, Math.max(3, Math.round(Number(value) || 6)));
+    try {
+      const data = await postJSON('/api/config', { chinaCityZoom: zoom });
+      applyStatePayload(data.state);
+      applyZoomMode();
+      toast(`中国地图市级分界：${zoom}`, 'success');
     } catch (error) {
       toast(error.message, 'error');
     }
@@ -1191,6 +1599,14 @@
       saveThreshold(event.target.value);
     });
 
+    $('china-city-zoom').addEventListener('change', (event) => {
+      saveChinaCityZoom(event.target.value);
+    });
+
+    document.querySelectorAll('[data-map-mode]').forEach((button) => {
+      button.addEventListener('click', () => switchMapMode(button.dataset.mapMode));
+    });
+
     $('name-mode').addEventListener('change', (event) => {
       saveNameMode(event.target.value);
     });
@@ -1237,8 +1653,9 @@
       if (!header || cityFilter.trim()) return;
       const code = header.dataset.group;
       if (!code) return;
-      if (collapsedCountries.has(code)) collapsedCountries.delete(code);
-      else collapsedCountries.add(code);
+      const collapsedSet = mapMode === 'china' ? collapsedProvinces : collapsedCountries;
+      if (collapsedSet.has(code)) collapsedSet.delete(code);
+      else collapsedSet.add(code);
       renderCityList();
     });
 
@@ -1254,6 +1671,8 @@
       if (action === 'toggle-city') {
         const enabled = button.dataset.enabled === 'true';
         await toggleCity(button.dataset.key, enabled);
+      } else if (action === 'delete-city') {
+        await deleteCity(button.dataset.key);
       } else if (action === 'clear-country') {
         await clearCountry(button.dataset.code);
       } else if (action === 'exclude-country') {
@@ -1304,21 +1723,90 @@
     renderSelects();
   }
 
-  async function loadWorld() {
+  function showMapLoading(text) {
     const loading = $('map-loading');
+    if (!loading) return;
+    loading.innerHTML = `<span></span>${esc(text)}`;
+    loading.classList.remove('done');
+  }
+
+  function hideMapLoading() {
+    const loading = $('map-loading');
+    if (loading) loading.classList.add('done');
+  }
+
+  function setModeButtons() {
+    document.querySelectorAll('[data-map-mode]').forEach((button) => {
+      button.classList.toggle('active', button.dataset.mapMode === mapMode);
+    });
+  }
+
+  async function switchMapMode(mode) {
+    if ((mode !== 'world' && mode !== 'china') || mode === mapMode || switchingMode) return;
+    switchingMode = true;
+    try {
+      if (mode === 'china') {
+        if (!chinaGeoData) {
+          showMapLoading('正在加载中国地图…');
+          if (!chinaLoadPromise) {
+            chinaLoadPromise = getJSON('/api/china').then((data) => {
+              chinaGeoData = data;
+              return data;
+            });
+          }
+          try {
+            await chinaLoadPromise;
+          } catch (error) {
+            chinaLoadPromise = null;
+            hideMapLoading();
+            toast(`中国地图加载失败：${error.message}`, 'error');
+            return;
+          } finally {
+            chinaLoadPromise = null;
+          }
+        }
+
+        worldView = { center: map.getCenter(), zoom: map.getZoom() };
+        mapMode = 'china';
+        setModeButtons();
+        document.body.classList.add('china-mode');
+        map.setMaxBounds(chinaGeoData.maxBounds);
+        renderChinaMap();
+        map.fitBounds(chinaGeoData.viewBounds, { padding: [20, 20], maxZoom: 6.5 });
+        hideMapLoading();
+      } else {
+        mapMode = 'world';
+        setModeButtons();
+        document.body.classList.remove('china-mode');
+        map.setMaxBounds(WORLD_MAX_BOUNDS);
+        renderWorldMap();
+        if (worldView) map.setView(worldView.center, worldView.zoom);
+        hideMapLoading();
+      }
+      applyZoomMode();
+      updateHud();
+      renderCityList();
+    } finally {
+      switchingMode = false;
+    }
+  }
+
+  async function loadWorld() {
+    showMapLoading('正在加载世界地图…');
     try {
       world = await getJSON('/api/world');
       renderMap();
     } catch (error) {
       toast(`世界地图加载失败：${error.message}`, 'error');
     } finally {
-      if (loading) loading.classList.add('done');
+      hideMapLoading();
     }
   }
 
   async function init() {
     setupMap();
     bindEvents();
+    setModeButtons();
 
     try {
       await loadCountries();

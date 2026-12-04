@@ -58,6 +58,13 @@
             </div>
           </div>
           <div class="field">
+            <label for="china-city-zoom">中国地图市级分界</label>
+            <div class="inline">
+              <input type="number" id="china-city-zoom" min="3" max="10" step="1" value="6">
+              <span class="muted">低于该级别显示省级边界，达到后显示市级边界</span>
+            </div>
+          </div>
+          <div class="field">
             <label for="name-mode">城市名称语言</label>
             <select id="name-mode">
               <option value="cn-zh-other-en">国内中文，国外英文（默认）</option>
@@ -119,6 +126,10 @@
 
     <main class="map-shell" id="map-shell">
       <button class="sidebar-open" id="sidebar-open" type="button">☰ 面板</button>
+      <div class="map-mode-switch" id="map-mode-switch" role="group" aria-label="地图模式">
+        <button type="button" data-map-mode="world" class="active">世界地图</button>
+        <button type="button" data-map-mode="china">中国地图</button>
+      </div>
       <div id="map" aria-label="世界足迹地图"></div>
       <div class="map-hud map-hud-right">
         <div class="hud-pill" id="zoom-info">缩放 2</div>

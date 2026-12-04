@@ -1,6 +1,6 @@
 {
   "name": "mapfiller",
-  "version": "1.0.0",
+  "version": "0.2.0",
   "private": true,
   "description": "Fill a world map with the places where your photos were taken, using local EXIF parsing and offline geo data.",
   "main": "server.js",
@@ -20,9 +20,11 @@
     "node": ">=18"
   },
   "dependencies": {
+    "@turf/union": "^7.5.1",
     "all-the-cities": "^3.1.0",
     "antimeridian-ts": "^0.1.2",
     "china-division": "^2.7.0",
+    "china-geojson": "^1.0.0",
     "exifr": "^7.1.3",
     "express": "^5.3.0",
     "leaflet": "^1.9.4",

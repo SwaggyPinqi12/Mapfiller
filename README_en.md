@@ -15,8 +15,9 @@ Fill a world map with the places where your photos were taken, using the GPS dat
 - **Incremental merging** — re-scanning only adds cities that are not recorded yet. Existing cities are never duplicated and their enabled/disabled state is preserved.
 - **Offline city + country lookup** — cities come from `all-the-cities`, Chinese country names from `world-countries` (`translations.zho`). Well populated cities are preferred over the nearest neighbourhood (Beijing instead of Gulou, Paris instead of a hamlet). Places in the Taiwan region are aggregated into China (CN) for statistics and map display.
 - **Tiered filling** — configurable threshold zoom (default 5). Below it, visited countries are filled red with country labels; at or above it, red city dots take over, visited countries keep a desaturated pale tint, and country labels remain.
+- **World / China map modes** — switch at the top centre of the map. China mode fits the Chinese extent, shows province boundaries and province fills by default; above the “China city zoom” (default 6) it shows city boundaries and city fills, province borders become noticeably thicker, and visited provinces keep a pale tint. The city list in China mode only shows Chinese cities, grouped by province.
 - **City name language** — all Chinese / all English / Chinese for China and English elsewhere (default). Chinese names are built from `china-division` + `pinyin-pro`, with a built-in table for common foreign cities and ambiguous Chinese romanisations. Unknown names fall back to English.
-- **Manual management** — cities are grouped by country and each group can be expanded/collapsed; enable/disable any city; turn on “manual add” and click anywhere on the map; clear the whole map or one country with a confirmation dialog.
+- **Manual management** — cities are grouped by country (by province in China mode) with expandable groups; enable/disable any city; each city has a delete button with confirmation; turn on “manual add” and click anywhere on the map; clear the whole map or one country with a confirmation dialog.
 - **Per-scan management** — in a scan log, block (hide but keep, with one-click restore) or delete the cities added by that scan (a re-scan can add them back); the dialog shows how many are currently visible or blocked.
 - **Country exclusions** — excluded countries are not filled and are skipped by both scanning and manual adds. Exclusions can be removed at any time.
 - **Scan logs** — every scan writes `logs/scan-<timestamp>.json` with each file’s path, GPS, detected city/country, summaries, additions and errors. The sidebar can list logs and open a detail dialog.
@@ -25,6 +26,16 @@ Fill a world map with the places where your photos were taken, using the GPS dat
 ### City-level view
 
 ![City mode](docs/images/screenshot-city.jpg)
+
+### China map mode
+
+Province boundaries and province fills at the default zoom:
+
+![China province mode](docs/images/screenshot-china-province.jpg)
+
+City boundaries and city fills after zooming in, with visited provinces kept pale:
+
+![China city mode](docs/images/screenshot-china-city.jpg)
 
 ### Scan log details
 
@@ -61,20 +72,24 @@ Paste your photo folders into “照片目录与扫描” (one absolute path per
 
 ### Map interaction
 
-- Zoom with the wheel or the bottom-right buttons, drag to pan. The zoom level is shown in the top-right corner, the fill mode in the top-left.
+- Zoom with the wheel or the bottom-right buttons, drag to pan. Both the zoom level and the fill mode are shown in the top-right corner.
+- Switch between “世界地图” and “中国地图” at the top centre; China mode fits the Chinese extent automatically.
 - In country mode, click a country to see its city count, clear that country or exclude it.
 - Once the threshold zoom is reached, red dots represent cities and visited countries keep a pale rose tint. Click a dot for its names, country, coordinates, sources, date, and a “取消填充” (disable) button.
+- In China mode, provinces are filled by default and city boundaries appear after the city zoom, with thicker province outlines. Clicking a province or city shows its visited count; visited provinces stay pale in city mode. The city list only shows Chinese cities grouped by province.
 - The initial view can be set through URL parameters, e.g. `/?z=5&lat=47&lng=8`.
 
 ### Settings
 
 - **Threshold zoom**: 1–10 (default 5), applied immediately.
+- **China city zoom**: 3–10 (default 6). Below it China mode shows provinces, at or above it shows city boundaries.
 - **City name language**: `cn-zh-other-en` (default), `all-zh`, `all-en`.
 
 ### Manual management
 
 - **Manual add**: with the switch on, clicking the map resolves the nearest major city and adds it. Excluded countries are rejected with a message.
 - **Disable a city**: uncheck it in the city list or use the button in its popup.
+- **Delete a city**: use the × button on the right of its city-list row; a confirmation removes it from the footprint and a re-scan can add it back.
 - **Clear all**: keeps configuration and exclusions; re-scanning photos adds cities back.
 - **Clear a country**: removes only that country; a re-scan can restore it.
 - **Exclude a country**: existing footprints are hidden but kept in the data file, and new scans/manual adds are skipped. Removing the exclusion shows them again.
@@ -110,6 +125,14 @@ Chinese names first check the built-in table (common foreign cities, irregular s
 - Country labels use `world-countries` approximate centroids; multi-polygon countries get a single label.
 - No online tile layer is loaded: the ocean is a dark background and land is drawn from country polygons.
 
+### China map
+
+- Province and city boundaries come from `china-geojson` (MIT, antvis/china-geojson): 34 province features and 455 city/county features, all loaded locally.
+- Each footprint city is located in its province and prefecture/county with a ray-casting lookup when state is returned; results are cached at 4-decimal precision. If coastal simplification puts a point outside its province polygon, the city polygon is used to recover the province.
+- China mode switches layers by zoom: province boundaries and province fills below the city zoom, then city boundaries and city fills with visited provinces kept pale. Province borders are rendered in a separate pane above the city layer, roughly three times the city line weight.
+- Province outlines are rebuilt by merging their city polygons (turf union), so province borders, coastlines and city outer boundaries share the same vertices; the mismatch caused by the different simplification levels of the original province and city files disappears.
+- The South China Sea inset rectangle is excluded so it does not draw an empty box in the corner.
+
 ### Data and logs
 
 `data/visited.json`:
@@ -136,6 +159,7 @@ Chinese names first check the built-in table (common foreign cities, irregular s
   "config": {
     "directories": [],
     "thresholdZoom": 5,
+    "chinaCityZoom": 6,
     "cityNameMode": "cn-zh-other-en"
   }
 }
@@ -180,9 +204,10 @@ Log excerpt:
 | Method | Path | Description |
 | --- | --- | --- |
 | GET | `/api/world` | Processed world GeoJSON (Chinese names, label points, Antarctica flag) |
-| GET | `/api/state` | Cities, exclusions, config, stats and the active scan |
+| GET | `/api/china` | Processed China province + city GeoJSON, view bounds and label points |
+| GET | `/api/state` | Cities (with province/city membership), exclusions, config, stats and the active scan |
 | GET | `/api/countries` | All countries, visited countries with counts, exclusions |
-| POST | `/api/config` | Update `directories` / `thresholdZoom` / `cityNameMode` |
+| POST | `/api/config` | Update `directories` / `thresholdZoom` / `chinaCityZoom` / `cityNameMode` |
 | POST | `/api/scan` | Start a scan: `{ "directories": ["..."] }` (falls back to saved folders) |
 | GET | `/api/scan/:id` | Scan progress and result |
 | POST | `/api/scan/:id/cancel` | Cancel a running scan |
@@ -191,6 +216,7 @@ Log excerpt:
 | POST | `/api/logs/:name/cities` | Act on cities added by that scan: `block`, `restore` or `delete` |
 | POST | `/api/cities` | Add by coordinate: `{ "lat": 48.85, "lng": 2.35 }` |
 | POST | `/api/cities/toggle` | Enable/disable: `{ "key": "...", "enabled": false }` |
+| POST | `/api/cities/delete` | Delete one city: `{ "key": "..." }` |
 | POST | `/api/cities/clear` | `{ "scope": "all" }` or `{ "scope": "country", "countryCode": "FR" }` |
 | POST | `/api/exclusions` | `{ "type": "country", "countryCode": "IT", "action": "add" }` |
 
@@ -203,6 +229,7 @@ Mapfiller/
 ├─ server.js              Express server and API (port 3000, PORT override)
 ├─ lib/
 │  ├─ geo.js              City lookup, country info, world GeoJSON
+│  ├─ chinaGeo.js         China province/city boundaries and membership lookup
 │  ├─ regions.js          Country display normalisation (Taiwan → China)
 │  ├─ cityNames.js        Chinese city names and display modes
 │  ├─ scanner.js          Folder walk, EXIF parsing, cancellable jobs
@@ -232,6 +259,9 @@ Tested on Windows with Node 24 and 34 test files (31 with GPS, 1 without GPS, 1 
 - cancelling a 3000-photo scan stopped at 1360 processed files; job and log were marked `cancelled`;
 - all three name modes, the threshold switch, manual map adding, city checkboxes and the log dialog were exercised through the UI;
 - per-scan block/restore/delete actions, country group expand/collapse, and the top-right zoom badge were exercised through the UI; blocking can be undone with one click;
+- China mode was verified with an isolated 36-city fixture: it fits China, shows 34 province labels and province fills by default, switches to city boundaries at zoom 6 with 29 visited city labels, keeps visited provinces pale, and restores the original world view when switching back;
+- city-list delete buttons remove individual cities after confirmation; China mode shows only Chinese cities grouped by province, and switching back restores country groups;
+- province outlines are clearly thicker than city outlines in China city mode; province outlines are rebuilt from city polygons so the coastline/national border aligns with city outer boundaries;
 - homophonous Chinese places are disambiguated by coordinates (Taizhou/Taizhou, Suzhou/Suzhou, Fuzhou/Fuzhou, Fuyang/Fuyang, ...) and missing names such as Lanxi, Lanjiang, Wuyuan, Jishui, Yuhu, Songyang and Ziyang were fixed.
 
 ## Known limitations

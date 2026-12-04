@@ -4,6 +4,7 @@ const path = require('path');
 const express = require('express');
 
 const geo = require('./lib/geo');
+const chinaGeo = require('./lib/chinaGeo');
 const store = require('./lib/store');
 const logs = require('./lib/logs');
 const scanner = require('./lib/scanner');
@@ -21,12 +22,28 @@ function fail(status, message) {
   return error;
 }
 
+function withChinaLocation(city) {
+  if (!['CN', 'HK', 'MO', 'TW'].includes(city.countryCode)) return city;
+  const location = chinaGeo.locate(city.lat, city.lng);
+  if (!location) return city;
+  return {
+    ...city,
+    cnProvinceCode: location.provinceCode,
+    cnProvince: location.provinceName,
+    cnCityKey: location.cityKey,
+    cnCity: location.cityName,
+    cnCityShort: location.cityShortName,
+  };
+}
+
 function statePayload(extra = {}) {
   const active = scanner.getActiveJob();
-  return store.getPublicState({
+  const payload = store.getPublicState({
     activeScan: active ? publicActiveScan(active) : null,
     ...extra,
   });
+  payload.cities = payload.cities.map(withChinaLocation);
+  return payload;
 }
 
 function publicActiveScan(job) {
@@ -46,8 +63,14 @@ function publicActiveScan(job) {
 
 app.get('/api/world', (req, res) => {
   res.set('Content-Type', 'application/json; charset=utf-8');
-  res.set('Cache-Control', 'public, max-age=3600');
+  res.set('Cache-Control', 'no-cache');
   res.send(geo.getWorldJson());
+});
+
+app.get('/api/china', (req, res) => {
+  res.set('Content-Type', 'application/json; charset=utf-8');
+  res.set('Cache-Control', 'no-cache');
+  res.send(chinaGeo.getChinaJson());
 });
 
 /* -------------------------------------------------------------------------- */
@@ -73,6 +96,7 @@ app.post('/api/config', async (req, res, next) => {
     const config = await store.updateConfig({
       directories: body.directories,
       thresholdZoom: body.thresholdZoom,
+      chinaCityZoom: body.chinaCityZoom,
       cityNameMode: body.cityNameMode,
     });
     res.json({ ok: true, config, state: statePayload() });
@@ -194,6 +218,18 @@ app.post('/api/cities', async (req, res, next) => {
       distanceKm: city.distanceKm,
       state: statePayload(),
     });
+  } catch (error) {
+    next(error);
+  }
+});
+
+app.post('/api/cities/delete', async (req, res, next) => {
+  try {
+    const body = req.body || {};
+    if (!body.key) throw fail(400, '缺少城市 key');
+    const result = await store.deleteCity(String(body.key));
+    if (!result.ok) throw fail(404, result.error);
+    res.json({ ok: true, city: result.city, state: statePayload() });
   } catch (error) {
     next(error);
   }
